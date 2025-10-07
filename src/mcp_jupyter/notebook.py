@@ -57,7 +57,9 @@ def check_notebook_exists(notebook_path: str, server_url: str, token: str) -> bo
         return False
 
 
-def create_new_notebook(notebook_path: str, server_url: str, token: str) -> None:
+def create_new_notebook(
+    notebook_path: str, server_url: str, token: str, kernel_name: str = "python3"
+) -> None:
     """Create a new empty Jupyter notebook.
 
     Args:
@@ -115,16 +117,24 @@ def create_new_notebook(notebook_path: str, server_url: str, token: str) -> None
 
     # 2. Create the notebook file
     # Create a new notebook with default empty structure
+    # Determine kernelspec and language metadata based on kernel_name
+    language_name = (
+        "python"
+        if kernel_name.startswith("python") or kernel_name == "python3"
+        else ("R" if kernel_name in ("ir", "irkernel") else kernel_name)
+    )
+
     notebook_content = {
         "type": "notebook",
         "content": {
             "metadata": {
                 "kernelspec": {
-                    "name": "python3",
-                    "display_name": "Python 3",
-                    "language": "python",
+                    "name": kernel_name,
+                    "display_name": kernel_name,
+                    "language": language_name,
                 },
-                "language_info": {"name": "python", "version": "3.8"},
+                # Minimal language info; kernel dictates execution semantics
+                "language_info": {"name": language_name},
             },
             "nbformat": 4,
             "nbformat_minor": 5,
@@ -196,7 +206,7 @@ def list_notebook_sessions(server_url: str, token: str) -> List[Dict[str, Any]]:
 
 
 def start_notebook_kernel(
-    notebook_path: str, server_url: str, token: str
+    notebook_path: str, server_url: str, token: str, kernel_name: str = "python3"
 ) -> Dict[str, Any]:
     """Start a kernel for a notebook.
 
@@ -225,7 +235,7 @@ def start_notebook_kernel(
 
     # Start a new kernel session for this notebook
     session_data = {
-        "kernel": {"name": "python3"},
+        "kernel": {"name": kernel_name},
         "name": os.path.basename(notebook_path),
         "path": notebook_path,
         "type": "notebook",
@@ -295,6 +305,7 @@ def prepare_notebook(
     notebook_path: str,
     server_url: str = "http://localhost:8888",
     token: str = None,
+    kernel_name: str = "python3",
 ) -> Dict[str, Any]:
     """Prepare notebook for use and start kernel.
 
@@ -325,14 +336,18 @@ def prepare_notebook(
 
         # Create notebook if it doesn't exist
         if not notebook_exists:
-            create_new_notebook(notebook_path, server_url, token)
+            create_new_notebook(
+                notebook_path, server_url, token, kernel_name=kernel_name
+            )
             notebook_created = True
         else:
             notebook_created = False
             logger.info(f"Notebook {notebook_path} already exists")
 
         # Start kernel
-        start_notebook_kernel(notebook_path, server_url, token)
+        start_notebook_kernel(
+            notebook_path, server_url, token, kernel_name=kernel_name
+        )
 
         # Get notebook info
         info = get_notebook_info(notebook_path, server_url, token)
