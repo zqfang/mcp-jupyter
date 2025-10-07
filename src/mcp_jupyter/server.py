@@ -52,32 +52,6 @@ notebook_kernels: dict[str, KernelClient] = {}
 kernel_server_urls: dict[str, str] = {}
 
 
-def detect_r_kernel(available_kernels: dict) -> Optional[str]:
-    """Detect available R kernel from kernelspecs.
-    
-    Args:
-        available_kernels: Dictionary from list_available_kernels()
-        
-    Returns:
-        str: R kernel name if found, None otherwise
-    """
-    kernelspecs = available_kernels.get("kernelspecs", {})
-    
-    # Common R kernel names to check in order of preference
-    r_kernel_names = ["ir", "irkernel", "r", "R", "r-base", "r-essentials"]
-    
-    for kernel_name in r_kernel_names:
-        if kernel_name in kernelspecs:
-            return kernel_name
-    
-    # Check for kernels with R language in their spec
-    for kernel_name, kernel_info in kernelspecs.items():
-        spec = kernel_info.get("spec", {})
-        if spec.get("language", "").lower() == "r":
-            return kernel_name
-    
-    return None
-
 
 def get_kernel_id(
     notebook_path: str, server_url: str = "http://localhost:8888"
@@ -331,8 +305,6 @@ def query_notebook(
     This tool requires a server URL to connect to your Jupyter server. You have two options:
 
     Option 1 - Call setup_notebook first (RECOMMENDED):
-        _kernels = list_available_kernels(server_url="http://localhost:8888")
-        print(_kernels["kernelspecs"].keys())
         setup_notebook("my_notebook", server_url="http://localhost:8888")
         query_notebook("my_notebook", "view_source")  # Uses stored URL automatically
 
@@ -348,6 +320,7 @@ def query_notebook(
             - 'view_source': View source code of notebook (single cell or all cells)
             - 'check_server': Check if Jupyter server is running and accessible
             - 'list_sessions': List all notebook sessions on the server
+            - 'list_kernels': List all available kernels on the server
             - 'get_position_index': Get the index of a code cell
         execution_count: (For view_source/get_position_index) The execution count to look for.
             IMPORTANT: This is the number shown in square brackets like [3] in Jupyter UI.
@@ -370,6 +343,7 @@ def query_notebook(
             - view_source: dict (single cell) or list[dict] (all cells) with cell contents/metadata
             - check_server: str status message
             - list_sessions: list of notebook sessions
+            - list_kernels: list of available kernels
             - get_position_index: int positional index
 
     Examples
@@ -412,6 +386,8 @@ def query_notebook(
         # This accesses notebook content, so update hash
         NotebookState.update_hash(notebook_path, server_url, caller="query_notebook")
         return result
+    elif query_type == "list_kernels":
+        return _query_list_kernels(server_url or "http://localhost:8888")
     else:
         raise ValueError(
             f"Invalid query_type: {query_type}. Must be one of: view_source, check_server, list_sessions, get_position_index"
@@ -564,6 +540,17 @@ def _query_check_server(server_url: str) -> str:
 def _query_list_sessions(server_url: str) -> list:
     """List all notebook sessions on the Jupyter server."""
     return list_notebook_sessions(server_url, TOKEN)
+
+def _query_list_kernels(server_url: str) -> list:
+    """List all available kernels on the Jupyter server."""
+    try:
+        response = requests.get(
+            f"{server_url}/api/kernelspecs", headers={"Authorization": f"token {TOKEN}"}
+        )
+        response.raise_for_status()
+        return response.json()
+    except Exception:
+        return "Failed to list kernels"
 
 
 def _get_available_execution_counts(notebook_path: str) -> dict:
@@ -751,7 +738,7 @@ def modify_notebook_cells(
     This tool requires that you first call setup_notebook with the correct server URL:
 
     Required setup:
-        setup_notebook(\"my_notebook\", server_url=\"http://localhost:9999\")
+        setup_notebook(\"my_notebook\", server_url=\"http://localhost:8888\", kernel_name=\"python3\")
 
     Then you can use this tool:
         modify_notebook_cells(\"my_notebook\", \"add_code\", \"print('Hello')\")
@@ -1059,7 +1046,7 @@ def execute_notebook_code(
     This tool requires that you first call setup_notebook with the correct server URL:
 
     Required setup:
-        setup_notebook(\"my_notebook\", server_url=\"http://localhost:9999\")
+        setup_notebook(\"my_notebook\", server_url=\"http://localhost:9999\", kernel_name=\"python3\")
 
     Then you can use this tool:
         execute_notebook_code(\"my_notebook\", \"execute_cell\", position_index=0)
@@ -1221,7 +1208,6 @@ def setup_notebook(
 
     Example usage:
         # Step 1: REQUIRED - Setup notebook with correct server URL
-        kernels = list_available_kernels(server_url="http://localhost:8888")
         setup_notebook("demo", server_url="http://localhost:8888", kernel_name="python3")
 
         # Step 2: Add cells (these now use the stored server URL automatically)
@@ -1229,8 +1215,8 @@ def setup_notebook(
         modify_notebook_cells("demo", "add_code", "print('Hello World')")
         
         # For R notebooks:
-        setup_notebook("r_analysis", server_url="http://localhost:8888", kernel_name="ir")
-        modify_notebook_cells("r_analysis", "add_code", "library(ggplot2)")
+        setup_notebook("demo_r", server_url="http://localhost:8888", kernel_name="ir")
+        modify_notebook_cells("demo_r", "add_code", "library(ggplot2)")
 
     This tool assumes a Jupyter server is already running and accessible at the specified
     `server_url`. It connects to this existing server to manage the notebook.
@@ -1249,16 +1235,16 @@ def setup_notebook(
                      - Examples: "python3" (default), "python3.11", "ir" (R), "julia-1.10", custom names like
                        "python-myenv" depending on the server's kernelspecs.
                      - For R kernels, you can use "r", "ir", "irkernel" - the system will auto-detect the correct name
-                     - To discover valid names on the target server, call `list_available_kernels(server_url)` first
+                     - To discover valid names on the target server, call `get_available_kernels(server_url)` first
                        and use one of the returned kernelspec keys.
                      - If omitted, we use "python3" or the notebook's existing kernelspec where applicable.
 
     Agent guidance:
         - Always honor an explicitly provided `kernel_name` from the user.
         - If the user specifies a language (e.g., R/Julia) rather than a kernel name, map it by first calling
-          `list_available_kernels` and selecting the closest matching kernelspec key.
+          `get_available_kernels` and selecting the closest matching kernelspec key.
         - For R kernels, you can use "r", "ir", or "irkernel" - the system will auto-detect the correct available kernel.
-        - If setup fails due to an unknown kernel, surface the list from `list_available_kernels` in the error/help message.
+        - If setup fails due to an unknown kernel, surface the list from `get_available_kernels` in the error/help message.
 
     Returns
     -------
@@ -1277,21 +1263,15 @@ def setup_notebook(
 
     # Use the notebook module but with the local TOKEN
     from .notebook import prepare_notebook
-    _kernels = list_available_kernels(server_url)
+    # Get available kernels
+    _kernels = _query_list_kernels(server_url)
     
-    # Enhanced kernel selection logic
     if kernel_name not in _kernels["kernelspecs"]:
-        # If user requested R but kernel not found, try to detect R kernel
-        if kernel_name.lower() in ["r", "ir", "irkernel"]:
-            detected_r_kernel = detect_r_kernel(_kernels)
-            if detected_r_kernel:
-                kernel_name = detected_r_kernel
-                logger.info(f"Detected R kernel: {kernel_name}")
-            else:
-                logger.warning("R kernel requested but not found, falling back to python3")
-                kernel_name = "python3"
+        if kernel_name.lower() in ["ir", "r", "irkernel"]:
+            kernel_name = "ir"
         else:
             # For other kernels, fall back to python3
+            logger.warning(f"Kernel {kernel_name} not found, falling back to python3")
             kernel_name = "python3"
 
     info = prepare_notebook(notebook_path, server_url, TOKEN, kernel_name=kernel_name)
@@ -1309,18 +1289,12 @@ def setup_notebook(
 
 
 @mcp.tool()
-def list_available_kernels(server_url: str = None) -> dict:
+def get_available_kernels(server_url: str = None) -> dict:
     """Return available kernelspecs from the Jupyter server."""
     # Best-effort default
     server = server_url or "http://localhost:8888"
     try:
-        resp = requests.get(
-            f"{server}/api/kernelspecs",
-            headers={"Authorization": f"token {TOKEN}"},
-            timeout=10,
-        )
-        resp.raise_for_status()
-        return resp.json()
+        return _query_list_kernels(server)
     except Exception as e:
         raise McpError(
             ErrorData(
@@ -1328,6 +1302,81 @@ def list_available_kernels(server_url: str = None) -> dict:
                 message=f"Could not list available kernels: {e}",
             )
         )
+
+@mcp.tool()
+@NotebookState.refreshes_state
+def shutdown_notebook(
+    notebook_path: str,
+    server_url: str = None,
+    shutdown_kernel: bool = True,
+) -> dict:
+    """Close a notebook session on the Jupyter server and clean local kernel state.
+
+    This deletes any active Jupyter session(s) for the given notebook and stops the
+    corresponding local KernelClient, ensuring a clean slate before switching
+    kernels or performing other operations.
+
+    Args:
+        notebook_path: Path to the notebook (.ipynb will be ensured), relative to server root.
+        server_url: Jupyter server URL. Defaults to stored URL or http://localhost:8888.
+        shutdown_kernel: If True, session delete will shut down the kernel (default True).
+
+    Returns
+    -------
+        dict: { "message": str, "closed_sessions": int }
+    """
+    # Ensure the notebook path has the .ipynb extension
+    nb_path = _ensure_ipynb_extension(notebook_path)
+
+    # Resolve server URL
+    if server_url is None:
+        server_url = NotebookState.get_server_url(nb_path)
+
+    closed = 0
+
+    # Best-effort: delete all sessions for this notebook
+    try:
+        sessions = list_notebook_sessions(server_url, TOKEN)
+        for s in sessions:
+            if s.get("path") == nb_path:
+                sid = s.get("id")
+                try:
+                    d = requests.delete(
+                        f"{server_url}/api/sessions/{sid}",
+                        headers={"Authorization": f"token {TOKEN}"},
+                        timeout=10,
+                    )
+                    d.raise_for_status()
+                    closed += 1
+                except Exception:
+                    # Ignore delete errors for robustness
+                    pass
+    except Exception:
+        # Non-fatal if listing sessions fails
+        pass
+
+    # Stop and clear any locally tracked KernelClient for this notebook
+    try:
+        existing_kernel = notebook_kernels.get(nb_path)
+        if existing_kernel is not None:
+            try:
+                existing_kernel.stop()
+            except Exception:
+                pass
+            # Remove local mappings
+            del notebook_kernels[nb_path]
+            kernel_id = (
+                existing_kernel.kernel_id
+                if hasattr(existing_kernel, "kernel_id")
+                else str(id(existing_kernel))
+            )
+            if kernel_id in kernel_server_urls:
+                del kernel_server_urls[kernel_id]
+    except Exception:
+        # Ignore local cleanup issues
+        pass
+
+    return {"message": "Notebook closed", "closed_sessions": closed}
 
 
 @mcp.tool()
@@ -1343,29 +1392,48 @@ def switch_notebook_kernel(
     if server_url is None:
         server_url = NotebookState.get_server_url(notebook_path)
 
-    # Update notebook metadata to reflect the new kernel
-    payload = {
-        "type": "notebook",
-        "content": {
-            "metadata": {
-                "kernelspec": {
-                    "name": kernel_name,
-                    "display_name": kernel_name,
-                }
-            }
-        },
-    }
-
+    # Ensure a clean slate: close any active sessions and local kernel
     try:
-        r = requests.put(
+        shutdown_notebook(notebook_path, server_url=server_url)
+    except Exception:
+        # Non-fatal, proceed best-effort
+        pass
+
+    # Update notebook by fetching full model first to preserve nbformat fields
+    try:
+        get_resp = requests.get(
+            f"{server_url}/api/contents/{notebook_path}?content=1",
+            headers={"Authorization": f"token {TOKEN}"},
+            timeout=10,
+        )
+        get_resp.raise_for_status()
+        model = get_resp.json()
+
+        # Extract and update just the content payload to preserve nbformat fields
+        content = (model or {}).get("content", {}) or {}
+        metadata = content.get("metadata", {}) or {}
+        kernelspec = metadata.get("kernelspec", {}) or {}
+        kernelspec["name"] = kernel_name
+        # Prefer friendly display name for R
+        kernelspec["display_name"] = "R" if kernel_name.lower() in ["ir", "r", "irkernel"] else kernel_name
+        # Some servers expect language in kernelspec
+        if kernel_name.lower() in ["ir", "r", "irkernel"]:
+            kernelspec["language"] = "R"
+        metadata["kernelspec"] = kernelspec
+        content["metadata"] = metadata
+
+        # PUT only the notebook model (type+content), which includes nbformat fields
+        put_payload = {"type": "notebook", "content": content}
+        put_resp = requests.put(
             f"{server_url}/api/contents/{notebook_path}",
             headers={
                 "Authorization": f"token {TOKEN}",
                 "Content-Type": "application/json",
             },
-            json=payload,
+            json=put_payload,
+            timeout=10,
         )
-        r.raise_for_status()
+        put_resp.raise_for_status()
     except requests.RequestException as e:
         raise McpError(
             ErrorData(
@@ -1374,24 +1442,10 @@ def switch_notebook_kernel(
             )
         )
 
-    # Stop any existing session for this notebook
+    # Ensure sessions are closed after metadata update as well (belt-and-suspenders)
     try:
-        sessions = list_notebook_sessions(server_url, TOKEN)
-        for s in sessions:
-            if s.get("path") == notebook_path:
-                sid = s.get("id")
-                try:
-                    d = requests.delete(
-                        f"{server_url}/api/sessions/{sid}",
-                        headers={"Authorization": f"token {TOKEN}"},
-                        timeout=10,
-                    )
-                    d.raise_for_status()
-                except Exception:
-                    # Ignore delete errors; we'll attempt to start a new session regardless
-                    pass
+        shutdown_notebook(notebook_path, server_url=server_url)
     except Exception:
-        # Non-fatal if listing sessions fails
         pass
 
     # Start a new session with the desired kernel
@@ -1420,7 +1474,8 @@ def create_server(
         mcp.tool()(modify_notebook_cells)
         mcp.tool()(execute_notebook_code)
         mcp.tool()(setup_notebook)
-        mcp.tool()(list_available_kernels)
+        mcp.tool()(get_available_kernels)
+        mcp.tool()(shutdown_notebook)
         mcp.tool()(switch_notebook_kernel)
 
     return mcp
