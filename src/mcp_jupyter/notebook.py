@@ -121,7 +121,7 @@ def create_new_notebook(
     language_name = (
         "python"
         if kernel_name.startswith("python") or kernel_name == "python3"
-        else ("R" if kernel_name in ("ir", "irkernel") else kernel_name)
+        else ("R" if kernel_name in ("ir", "irkernel", "r", "R") else kernel_name)
     )
 
     notebook_content = {

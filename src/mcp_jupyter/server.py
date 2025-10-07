@@ -52,6 +52,33 @@ notebook_kernels: dict[str, KernelClient] = {}
 kernel_server_urls: dict[str, str] = {}
 
 
+def detect_r_kernel(available_kernels: dict) -> Optional[str]:
+    """Detect available R kernel from kernelspecs.
+    
+    Args:
+        available_kernels: Dictionary from list_available_kernels()
+        
+    Returns:
+        str: R kernel name if found, None otherwise
+    """
+    kernelspecs = available_kernels.get("kernelspecs", {})
+    
+    # Common R kernel names to check in order of preference
+    r_kernel_names = ["ir", "irkernel", "r", "R", "r-base", "r-essentials"]
+    
+    for kernel_name in r_kernel_names:
+        if kernel_name in kernelspecs:
+            return kernel_name
+    
+    # Check for kernels with R language in their spec
+    for kernel_name, kernel_info in kernelspecs.items():
+        spec = kernel_info.get("spec", {})
+        if spec.get("language", "").lower() == "r":
+            return kernel_name
+    
+    return None
+
+
 def get_kernel_id(
     notebook_path: str, server_url: str = "http://localhost:8888"
 ) -> Optional[str]:
@@ -1200,6 +1227,10 @@ def setup_notebook(
         # Step 2: Add cells (these now use the stored server URL automatically)
         modify_notebook_cells("demo", "add_markdown", "# Title\\n\\nDescription")
         modify_notebook_cells("demo", "add_code", "print('Hello World')")
+        
+        # For R notebooks:
+        setup_notebook("r_analysis", server_url="http://localhost:8888", kernel_name="ir")
+        modify_notebook_cells("r_analysis", "add_code", "library(ggplot2)")
 
     This tool assumes a Jupyter server is already running and accessible at the specified
     `server_url`. It connects to this existing server to manage the notebook.
@@ -1217,6 +1248,7 @@ def setup_notebook(
                      - Pass an explicit kernel when the user requests a non-default language or environment.
                      - Examples: "python3" (default), "python3.11", "ir" (R), "julia-1.10", custom names like
                        "python-myenv" depending on the server's kernelspecs.
+                     - For R kernels, you can use "r", "ir", "irkernel" - the system will auto-detect the correct name
                      - To discover valid names on the target server, call `list_available_kernels(server_url)` first
                        and use one of the returned kernelspec keys.
                      - If omitted, we use "python3" or the notebook's existing kernelspec where applicable.
@@ -1225,6 +1257,7 @@ def setup_notebook(
         - Always honor an explicitly provided `kernel_name` from the user.
         - If the user specifies a language (e.g., R/Julia) rather than a kernel name, map it by first calling
           `list_available_kernels` and selecting the closest matching kernelspec key.
+        - For R kernels, you can use "r", "ir", or "irkernel" - the system will auto-detect the correct available kernel.
         - If setup fails due to an unknown kernel, surface the list from `list_available_kernels` in the error/help message.
 
     Returns
@@ -1245,9 +1278,21 @@ def setup_notebook(
     # Use the notebook module but with the local TOKEN
     from .notebook import prepare_notebook
     _kernels = list_available_kernels(server_url)
-    # check if kernel_name is in the _kernels["kernelspecs"], else use python3
+    
+    # Enhanced kernel selection logic
     if kernel_name not in _kernels["kernelspecs"]:
-        kernel_name = "python3"
+        # If user requested R but kernel not found, try to detect R kernel
+        if kernel_name.lower() in ["r", "ir", "irkernel"]:
+            detected_r_kernel = detect_r_kernel(_kernels)
+            if detected_r_kernel:
+                kernel_name = detected_r_kernel
+                logger.info(f"Detected R kernel: {kernel_name}")
+            else:
+                logger.warning("R kernel requested but not found, falling back to python3")
+                kernel_name = "python3"
+        else:
+            # For other kernels, fall back to python3
+            kernel_name = "python3"
 
     info = prepare_notebook(notebook_path, server_url, TOKEN, kernel_name=kernel_name)
 
